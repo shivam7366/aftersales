@@ -1,0 +1,309 @@
+"use client";
+import { useEffect, useState } from "react";
+import {
+  Table,
+  Button,
+  Modal,
+  Form,
+  Select,
+  Space,
+  Tag,
+  message,
+  Typography,
+  Drawer,
+  Descriptions,
+  Timeline,
+} from "antd";
+import { EyeOutlined, UserSwitchOutlined } from "@ant-design/icons";
+import DashboardLayout from "@/components/layouts/DashboardLayout";
+import { serviceRequestApi } from "@/lib/api";
+import api from "@/lib/api";
+import dayjs from "dayjs";
+
+const { Title, Text } = Typography;
+const { Option } = Select;
+
+const statusColors: Record<string, string> = {
+  pending: "orange",
+  visit_charge_pending: "red",
+  visit_charge_paid: "blue",
+  assigned: "cyan",
+  in_progress: "processing",
+  quote_sent: "purple",
+  quote_approved: "geekblue",
+  resolved: "green",
+  closed: "default",
+  rejected: "error",
+};
+
+export default function AdminServiceRequestsPage() {
+  const [requests, setRequests] = useState<any[]>([]);
+  const [professionals, setProfessionals] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [assignOpen, setAssignOpen] = useState(false);
+  const [detailOpen, setDetailOpen] = useState(false);
+  const [selected, setSelected] = useState<any>(null);
+  const [saving, setSaving] = useState(false);
+  const [form] = Form.useForm();
+
+  const fetchAll = async () => {
+    setLoading(true);
+    try {
+      const res = await serviceRequestApi.list();
+      setRequests(res.data.results || []);
+
+      // fetch service professionals
+      const profRes = await api.get("/auth/users/?role=service_professional");
+      setProfessionals(profRes.data.data || []);
+    } catch {
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchAll();
+  }, []);
+
+  const viewDetail = async (uuid: string) => {
+    try {
+      const res = await serviceRequestApi.retrieve(uuid);
+      setSelected(res.data.data);
+      setDetailOpen(true);
+    } catch {
+      message.error("Failed to load details");
+    }
+  };
+
+  const openAssign = (record: any) => {
+    setSelected(record);
+    form.resetFields();
+    setAssignOpen(true);
+  };
+
+  const handleAssign = async (values: { professional_uuid: string }) => {
+    if (!selected) return;
+    setSaving(true);
+    try {
+      await serviceRequestApi.assign(selected.uuid, values);
+      message.success("Request assigned successfully");
+      setAssignOpen(false);
+      fetchAll();
+    } catch (err: any) {
+      message.error(err.response?.data?.message || "Failed to assign");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const columns = [
+    {
+      title: "Device",
+      dataIndex: "device_name",
+      key: "device_name",
+      render: (t: string, r: any) => `${t} (${r.device_brand})`,
+    },
+    {
+      title: "Type",
+      dataIndex: "service_type",
+      key: "service_type",
+      render: (t: string) => <Tag>{t.toUpperCase()}</Tag>,
+    },
+    {
+      title: "Priority",
+      dataIndex: "priority",
+      key: "priority",
+      render: (p: string) => (
+        <Tag
+          color={p === "urgent" ? "red" : p === "high" ? "orange" : "default"}
+        >
+          {p.toUpperCase()}
+        </Tag>
+      ),
+    },
+    {
+      title: "Status",
+      dataIndex: "status",
+      key: "status",
+      render: (s: string) => (
+        <Tag color={statusColors[s]}>{s.replace(/_/g, " ").toUpperCase()}</Tag>
+      ),
+    },
+    {
+      title: "Visit Charge",
+      dataIndex: "visit_charge",
+      key: "visit_charge",
+      render: (v: string) => (v ? `₹${v}` : "Free"),
+    },
+    {
+      title: "Visit Date",
+      dataIndex: "preferred_visit_date",
+      key: "preferred_visit_date",
+    },
+    {
+      title: "Assigned To",
+      dataIndex: "assigned_to_name",
+      key: "assigned_to_name",
+      render: (n: string) => n || <Text type="secondary">Unassigned</Text>,
+    },
+    {
+      title: "Actions",
+      key: "actions",
+      render: (_: any, record: any) => (
+        <Space>
+          <Button
+            size="small"
+            icon={<EyeOutlined />}
+            onClick={() => viewDetail(record.uuid)}
+          >
+            View
+          </Button>
+          {record.status === "pending" && (
+            <Button
+              size="small"
+              type="primary"
+              icon={<UserSwitchOutlined />}
+              onClick={() => openAssign(record)}
+            >
+              Assign
+            </Button>
+          )}
+        </Space>
+      ),
+    },
+  ];
+
+  return (
+    <DashboardLayout role="admin">
+      <Title level={3} style={{ marginBottom: 24 }}>
+        All Service Requests
+      </Title>
+
+      <Table
+        columns={columns}
+        dataSource={requests}
+        rowKey="uuid"
+        loading={loading}
+        scroll={{ x: true }}
+      />
+
+      {/* Assign Modal */}
+      <Modal
+        title="Assign Service Professional"
+        open={assignOpen}
+        onCancel={() => setAssignOpen(false)}
+        footer={null}
+      >
+        <Form
+          form={form}
+          layout="vertical"
+          onFinish={handleAssign}
+          style={{ marginTop: 16 }}
+        >
+          <Form.Item
+            name="professional_uuid"
+            label="Select Professional"
+            rules={[{ required: true }]}
+          >
+            <Select placeholder="Choose a service professional">
+              {professionals.map((p) => (
+                <Option key={p.uuid} value={p.uuid}>
+                  {p.first_name} {p.last_name} ({p.email})
+                </Option>
+              ))}
+            </Select>
+          </Form.Item>
+          <Form.Item style={{ textAlign: "right", marginBottom: 0 }}>
+            <Space>
+              <Button onClick={() => setAssignOpen(false)}>Cancel</Button>
+              <Button type="primary" htmlType="submit" loading={saving}>
+                Assign
+              </Button>
+            </Space>
+          </Form.Item>
+        </Form>
+      </Modal>
+
+      {/* Detail Drawer */}
+      <Drawer
+        title="Service Request Details"
+        open={detailOpen}
+        onClose={() => setDetailOpen(false)}
+        width={560}
+      >
+        {selected && (
+          <>
+            <Descriptions
+              bordered
+              column={1}
+              size="small"
+              style={{ marginBottom: 24 }}
+            >
+              <Descriptions.Item label="Device">
+                {selected.device_name} ({selected.device_brand})
+              </Descriptions.Item>
+              <Descriptions.Item label="Type">
+                <Tag>{selected.service_type?.toUpperCase()}</Tag>
+              </Descriptions.Item>
+              <Descriptions.Item label="Status">
+                <Tag color={statusColors[selected.status]}>
+                  {selected.status?.replace(/_/g, " ").toUpperCase()}
+                </Tag>
+              </Descriptions.Item>
+              <Descriptions.Item label="Issue">
+                {selected.issue_description}
+              </Descriptions.Item>
+              <Descriptions.Item label="Assigned To">
+                {selected.assigned_to_name || "Not assigned"}
+              </Descriptions.Item>
+              <Descriptions.Item label="Visit Charge">
+                {selected.visit_charge ? `₹${selected.visit_charge}` : "Free"}
+              </Descriptions.Item>
+              {selected.parts_charge && (
+                <Descriptions.Item label="Parts Charge">
+                  ₹{selected.parts_charge}
+                </Descriptions.Item>
+              )}
+              {selected.total_charge && (
+                <Descriptions.Item label="Total">
+                  ₹{selected.total_charge}
+                </Descriptions.Item>
+              )}
+            </Descriptions>
+
+            {selected.activities?.length > 0 && (
+              <>
+                <Title level={5}>Activity Log</Title>
+                <Timeline
+                  items={selected.activities.map((a: any) => ({
+                    children: (
+                      <div>
+                        <Text strong>{a.user_name}</Text>
+                        {a.to_status && (
+                          <Tag
+                            style={{ marginLeft: 8 }}
+                            color={statusColors[a.to_status]}
+                          >
+                            {a.to_status.replace(/_/g, " ").toUpperCase()}
+                          </Tag>
+                        )}
+                        <br />
+                        <Text type="secondary" style={{ fontSize: 12 }}>
+                          {a.comment}
+                        </Text>
+                        <br />
+                        <Text type="secondary" style={{ fontSize: 11 }}>
+                          {dayjs(a.created_at).format("DD MMM YYYY, HH:mm")}
+                        </Text>
+                      </div>
+                    ),
+                  }))}
+                />
+              </>
+            )}
+          </>
+        )}
+      </Drawer>
+    </DashboardLayout>
+  );
+}

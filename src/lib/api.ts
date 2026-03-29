@@ -1,0 +1,100 @@
+import axios from "axios";
+import Cookies from "js-cookie";
+
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
+
+const api = axios.create({
+  baseURL: API_URL,
+  headers: { "Content-Type": "application/json" },
+});
+
+// Attach access token to every request
+api.interceptors.request.use((config) => {
+  const access = Cookies.get("access");
+  if (access) {
+    config.headers.Authorization = `Bearer ${access}`;
+  }
+  return config;
+});
+
+// Auto refresh token on 401
+api.interceptors.response.use(
+  (response) => response,
+  async (error) => {
+    const original = error.config;
+
+    if (error.response?.status === 401 && !original._retry) {
+      original._retry = true;
+      try {
+        const refresh = Cookies.get("refresh");
+        if (!refresh) throw new Error("No refresh token");
+
+        const res = await axios.post(`${API_URL}/auth/token/refresh/`, {
+          refresh,
+        });
+        const newAccess = res.data.access;
+
+        Cookies.set("access", newAccess, { expires: 1 });
+        original.headers.Authorization = `Bearer ${newAccess}`;
+        return api(original);
+      } catch {
+        Cookies.remove("access");
+        Cookies.remove("refresh");
+        Cookies.remove("user");
+        window.location.href = "/auth/login";
+      }
+    }
+    return Promise.reject(error);
+  },
+);
+
+export default api;
+
+// --- Auth APIs ---
+export const authApi = {
+  register: (data: object) => api.post("/auth/register/", data),
+  login: (data: object) => api.post("/auth/login/", data),
+  verifyOtp: (data: object) => api.post("/auth/verify-otp/", data),
+  resendOtp: (data: object) => api.post("/auth/resend-otp/", data),
+  forgotPassword: (data: object) => api.post("/auth/forgot-password/", data),
+  resetPassword: (data: object) => api.post("/auth/reset-password/", data),
+  googleAuth: (token: string) => api.post("/auth/google-auth/", { token }),
+};
+
+// --- Device APIs ---
+export const deviceApi = {
+  list: () => api.get("/devices/"),
+  create: (data: object) => api.post("/devices/", data),
+  retrieve: (uuid: string) => api.get(`/devices/${uuid}/`),
+  update: (uuid: string, data: object) => api.patch(`/devices/${uuid}/`, data),
+  delete: (uuid: string) => api.delete(`/devices/${uuid}/`),
+};
+
+// --- Service Request APIs ---
+export const serviceRequestApi = {
+  list: () => api.get("/service-requests/"),
+  create: (data: object) => api.post("/service-requests/", data),
+  retrieve: (uuid: string) => api.get(`/service-requests/${uuid}/`),
+  update: (uuid: string, data: object) =>
+    api.patch(`/service-requests/${uuid}/`, data),
+  cancel: (uuid: string) => api.delete(`/service-requests/${uuid}/`),
+  assign: (uuid: string, data: object) =>
+    api.post(`/service-requests/${uuid}/assign/`, data),
+  startWork: (uuid: string) =>
+    api.post(`/service-requests/${uuid}/start-work/`),
+  sendQuote: (uuid: string, data: object) =>
+    api.post(`/service-requests/${uuid}/send-quote/`, data),
+  approveQuote: (uuid: string) =>
+    api.post(`/service-requests/${uuid}/approve-quote/`),
+  rejectQuote: (uuid: string, data: object) =>
+    api.post(`/service-requests/${uuid}/reject-quote/`, data),
+  resolve: (uuid: string, data: object) =>
+    api.post(`/service-requests/${uuid}/resolve/`, data),
+  close: (uuid: string) => api.post(`/service-requests/${uuid}/close/`),
+  uploadDocument: (uuid: string, formData: FormData) =>
+    api.post(`/service-requests/${uuid}/documents/`, formData, {
+      headers: { "Content-Type": "multipart/form-data" },
+    }),
+  listDocuments: (uuid: string) =>
+    api.get(`/service-requests/${uuid}/documents/`),
+};
