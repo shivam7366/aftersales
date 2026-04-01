@@ -18,6 +18,7 @@ import { EyeOutlined, UserSwitchOutlined } from "@ant-design/icons";
 import DashboardLayout from "@/components/layouts/DashboardLayout";
 import { serviceRequestApi } from "@/lib/api";
 import api from "@/lib/api";
+import { detailFromResponse } from "@/lib/apiResponse";
 import dayjs from "dayjs";
 
 const { Title, Text } = Typography;
@@ -68,7 +69,12 @@ export default function AdminServiceRequestsPage() {
   const viewDetail = async (uuid: string) => {
     try {
       const res = await serviceRequestApi.retrieve(uuid);
-      setSelected(res.data.data);
+      const detail = detailFromResponse(res);
+      if (!detail) {
+        message.error("Failed to load details");
+        return;
+      }
+      setSelected(detail);
       setDetailOpen(true);
     } catch {
       message.error("Failed to load details");
@@ -271,35 +277,35 @@ export default function AdminServiceRequestsPage() {
               )}
             </Descriptions>
 
-            {selected.activities?.length > 0 && (
-              <>
-                <Title level={5}>Activity Log</Title>
-                <Timeline
-                  items={selected.activities.map((a: any) => ({
-                    children: (
-                      <div>
-                        <Text strong>{a.user_name}</Text>
-                        {a.to_status && (
-                          <Tag
-                            style={{ marginLeft: 8 }}
-                            color={statusColors[a.to_status]}
-                          >
-                            {a.to_status.replace(/_/g, " ").toUpperCase()}
-                          </Tag>
-                        )}
-                        <br />
-                        <Text type="secondary" style={{ fontSize: 12 }}>
-                          {a.comment}
-                        </Text>
-                        <br />
-                        <Text type="secondary" style={{ fontSize: 11 }}>
-                          {dayjs(a.created_at).format("DD MMM YYYY, HH:mm")}
-                        </Text>
-                      </div>
-                    ),
-                  }))}
-                />
-              </>
+            <Title level={5}>Activity Log</Title>
+            {(selected.activities?.length ?? 0) > 0 ? (
+              <Timeline
+                items={selected.activities!.map((a: any) => ({
+                  children: (
+                    <div>
+                      <Text strong>{a.user_name}</Text>
+                      {a.to_status && (
+                        <Tag
+                          style={{ marginLeft: 8 }}
+                          color={statusColors[a.to_status]}
+                        >
+                          {a.to_status.replace(/_/g, " ").toUpperCase()}
+                        </Tag>
+                      )}
+                      <br />
+                      <Text type="secondary" style={{ fontSize: 12 }}>
+                        {a.comment}
+                      </Text>
+                      <br />
+                      <Text type="secondary" style={{ fontSize: 11 }}>
+                        {dayjs(a.created_at).format("DD MMM YYYY, HH:mm")}
+                      </Text>
+                    </div>
+                  ),
+                }))}
+              />
+            ) : (
+              <Text type="secondary">No activity entries yet.</Text>
             )}
           </>
         )}

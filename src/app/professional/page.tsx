@@ -4,6 +4,7 @@ import { Row, Col, Card, Statistic, Typography, List, Tag, Spin } from 'antd'
 import { ToolOutlined, ClockCircleOutlined, CheckCircleOutlined } from '@ant-design/icons'
 import DashboardLayout from '@/components/layouts/DashboardLayout'
 import { serviceRequestApi } from '@/lib/api'
+import { listFromResponse } from '@/lib/apiResponse'
 import { useAuthStore } from '@/store/authStore'
 
 const { Title, Text } = Typography
@@ -22,7 +23,7 @@ export default function ProfessionalDashboard() {
     const fetchData = async () => {
       try {
         const res = await serviceRequestApi.list()
-        setRequests(res.data.data || [])
+        setRequests(listFromResponse(res))
       } catch {}
       finally { setLoading(false) }
     }

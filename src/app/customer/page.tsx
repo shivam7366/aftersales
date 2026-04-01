@@ -4,6 +4,7 @@ import { Row, Col, Card, Statistic, Typography, List, Tag, Spin } from 'antd'
 import { MobileOutlined, ToolOutlined, ClockCircleOutlined, CheckCircleOutlined } from '@ant-design/icons'
 import DashboardLayout from '@/components/layouts/DashboardLayout'
 import { deviceApi, serviceRequestApi } from '@/lib/api'
+import { listFromResponse } from '@/lib/apiResponse'
 import { useAuthStore } from '@/store/authStore'
 
 const { Title, Text } = Typography
@@ -35,7 +36,7 @@ export default function CustomerDashboard() {
           serviceRequestApi.list(),
         ])
         setDevices(devRes.data.data || [])
-        setRequests(reqRes.data.data || [])
+        setRequests(listFromResponse(reqRes))
       } catch {}
       finally { setLoading(false) }
     }

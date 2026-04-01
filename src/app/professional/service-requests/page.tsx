@@ -6,6 +6,7 @@ import {
   Modal,
   Form,
   Input,
+  InputNumber,
   Space,
   Tag,
   message,
@@ -22,6 +23,7 @@ import {
 } from "@ant-design/icons";
 import DashboardLayout from "@/components/layouts/DashboardLayout";
 import { serviceRequestApi } from "@/lib/api";
+import { detailFromResponse } from "@/lib/apiResponse";
 import dayjs from "dayjs";
 
 const { Title, Text } = Typography;
@@ -66,7 +68,12 @@ export default function ProfessionalServiceRequestsPage() {
   const viewDetail = async (uuid: string) => {
     try {
       const res = await serviceRequestApi.retrieve(uuid);
-      setSelected(res.data.data);
+      const detail = detailFromResponse(res);
+      if (!detail) {
+        message.error("Failed to load details");
+        return;
+      }
+      setSelected(detail);
       setDetailOpen(true);
     } catch {
       message.error("Failed to load details");
@@ -239,9 +246,9 @@ export default function ProfessionalServiceRequestsPage() {
             label="Parts Charge (₹)"
             rules={[{ required: true, type: "number", min: 0 }]}
           >
-            <Input
-              type="number"
+            <InputNumber
               min={0}
+              style={{ width: "100%" }}
               placeholder="Enter parts cost"
               prefix="₹"
             />
@@ -348,35 +355,35 @@ export default function ProfessionalServiceRequestsPage() {
               )}
             </Descriptions>
 
-            {selected.activities?.length > 0 && (
-              <>
-                <Title level={5}>Activity Log</Title>
-                <Timeline
-                  items={selected.activities.map((a: any) => ({
-                    children: (
-                      <div>
-                        <Text strong>{a.user_name}</Text>
-                        {a.to_status && (
-                          <Tag
-                            style={{ marginLeft: 8 }}
-                            color={statusColors[a.to_status]}
-                          >
-                            {a.to_status.replace(/_/g, " ").toUpperCase()}
-                          </Tag>
-                        )}
-                        <br />
-                        <Text type="secondary" style={{ fontSize: 12 }}>
-                          {a.comment}
-                        </Text>
-                        <br />
-                        <Text type="secondary" style={{ fontSize: 11 }}>
-                          {dayjs(a.created_at).format("DD MMM YYYY, HH:mm")}
-                        </Text>
-                      </div>
-                    ),
-                  }))}
-                />
-              </>
+            <Title level={5}>Activity Log</Title>
+            {(selected.activities?.length ?? 0) > 0 ? (
+              <Timeline
+                items={selected.activities!.map((a: any) => ({
+                  children: (
+                    <div>
+                      <Text strong>{a.user_name}</Text>
+                      {a.to_status && (
+                        <Tag
+                          style={{ marginLeft: 8 }}
+                          color={statusColors[a.to_status]}
+                        >
+                          {a.to_status.replace(/_/g, " ").toUpperCase()}
+                        </Tag>
+                      )}
+                      <br />
+                      <Text type="secondary" style={{ fontSize: 12 }}>
+                        {a.comment}
+                      </Text>
+                      <br />
+                      <Text type="secondary" style={{ fontSize: 11 }}>
+                        {dayjs(a.created_at).format("DD MMM YYYY, HH:mm")}
+                      </Text>
+                    </div>
+                  ),
+                }))}
+              />
+            ) : (
+              <Text type="secondary">No activity entries yet.</Text>
             )}
           </>
         )}

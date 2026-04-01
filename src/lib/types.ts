@@ -49,7 +49,8 @@ export interface ServiceRequest {
   preferred_visit_date: string | null;
   assigned_to: string | null;
   assigned_to_name: string | null;
-  activities: Activity[];
+  /** Present when the API includes nested activities on detail (optional). */
+  activities?: Activity[];
   created_at: string;
   updated_at: string;
 }
@@ -61,6 +62,26 @@ export interface Activity {
   to_status: string | null;
   comment: string | null;
   created_at: string;
+}
+
+export interface ServiceRequestDocument {
+  uuid: string;
+  service_request: string;
+  file: string;
+  file_name: string;
+  description: string | null;
+  created_at: string;
+}
+
+export interface PaymentRecord {
+  uuid: string;
+  amount: string;
+  payment_type: string;
+  status: string;
+  razorpay_order_id: string | null;
+  razorpay_payment_id: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface ApiResponse<T> {
@@ -95,6 +116,8 @@ export interface GoogleInitializeConfig {
   client_id: string;
   callback: (response: GoogleCredentialResponse) => void;
   auto_select?: boolean;
+  /** When false, avoids FedCM path for One Tap (helps some browser setups). */
+  use_fedcm_for_prompt?: boolean;
 }
 
 export interface GoogleCredentialResponse {
@@ -109,4 +132,6 @@ export interface GoogleButtonConfig {
   text?: string;
   shape?: string;
   logo_alignment?: string;
+  /** Button width in pixels (Google Sign-In button API). */
+  width?: number;
 }

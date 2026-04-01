@@ -1,11 +1,12 @@
 "use client";
-import { useState, useEffect, useCallback } from "react";
-import { Form, Input, Button, Card, Typography, Divider, Alert } from "antd";
-import { MailOutlined, LockOutlined, GoogleOutlined } from "@ant-design/icons";
+import { useState, useEffect, useLayoutEffect, useCallback, useRef } from "react";
+import { Form, Input, Button, Card, Typography, Divider, Alert, Spin } from "antd";
+import { MailOutlined, LockOutlined } from "@ant-design/icons";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { authApi } from "@/lib/api";
 import { useAuthStore } from "@/store/authStore";
+import type { GoogleCredentialResponse } from "@/lib/types";
 
 const { Title, Text } = Typography;
 
@@ -16,7 +17,15 @@ export default function LoginPage() {
   const { setAuth } = useAuthStore();
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
+  const [googleButtonStatus, setGoogleButtonStatus] = useState<
+    "loading" | "ready" | "unavailable"
+  >("loading");
   const [error, setError] = useState("");
+  const googleBtnHostRef = useRef<HTMLDivElement>(null);
+  const googleInitRef = useRef(false);
+  const handleGoogleResponseRef = useRef<
+    (response: GoogleCredentialResponse) => void
+  >(() => {});
 
   const redirectByRole = useCallback(
     (role: string) => {
@@ -28,17 +37,17 @@ export default function LoginPage() {
   );
 
   const handleGoogleResponse = useCallback(
-    async (response: any) => {
+    async (response: GoogleCredentialResponse) => {
       setGoogleLoading(true);
       setError("");
       try {
         const res = await authApi.googleAuth(response.credential);
-        // Adjust this destructuring based on your specific API response structure
         const { access, refresh, user } = res.data.data || res.data;
         setAuth(user, access, refresh);
         redirectByRole(user.role);
-      } catch (err: any) {
-        setError(err.response?.data?.message || "Google login failed.");
+      } catch (err: unknown) {
+        const ax = err as { response?: { data?: { message?: string } } };
+        setError(ax.response?.data?.message || "Google login failed.");
       } finally {
         setGoogleLoading(false);
       }
@@ -46,38 +55,87 @@ export default function LoginPage() {
     [setAuth, redirectByRole],
   );
 
-  // Initialize Google when the component mounts or script loads
-  useEffect(() => {
-    const initializeGoogle = () => {
-      if (window.google?.accounts?.id) {
-        window.google.accounts.id.initialize({
-          client_id: GOOGLE_CLIENT_ID,
-          callback: handleGoogleResponse,
-          auto_select: false,
-        });
-      }
-    };
+  handleGoogleResponseRef.current = handleGoogleResponse;
 
-    // If script is already loaded, init immediately.
-    // Otherwise, the library handles the global 'google' object once ready.
-    if (window.google) {
-      initializeGoogle();
-    } else {
-      // Small timeout or event listener if needed, but 'afterInteractive'
-      // in layout usually covers this.
-      const timer = setTimeout(initializeGoogle, 500);
-      return () => clearTimeout(timer);
-    }
-  }, [handleGoogleResponse]);
-
-  const handleGoogleLogin = () => {
-    if (!window.google?.accounts?.id) {
-      setError("Google Sign-In is still loading. Please wait a moment.");
+  /**
+   * Use Google's renderButton (embedded iframe) instead of prompt() / One Tap.
+   * One Tap is often blocked or invisible in Safari, Firefox (strict), and
+   * after repeated dismissals; the official button works from a direct click.
+   */
+  useLayoutEffect(() => {
+    if (!GOOGLE_CLIENT_ID) {
+      setGoogleButtonStatus("unavailable");
       return;
     }
-    // This triggers the Google "One Tap" prompt or the Account Chooser
-    window.google.accounts.id.prompt();
-  };
+
+    const host = googleBtnHostRef.current;
+    if (!host) return;
+
+    let cancelled = false;
+    let pollTimer: ReturnType<typeof setInterval> | null = null;
+    let failTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const mountGoogleButton = () => {
+      if (cancelled || !host || googleInitRef.current) return;
+      const gsi = window.google?.accounts?.id;
+      if (!gsi) return;
+
+      googleInitRef.current = true;
+      host.innerHTML = "";
+
+      gsi.initialize({
+        client_id: GOOGLE_CLIENT_ID,
+        callback: (r: GoogleCredentialResponse) =>
+          handleGoogleResponseRef.current(r),
+        auto_select: false,
+        use_fedcm_for_prompt: false,
+      });
+
+      const width = Math.min(
+        400,
+        Math.max(280, Math.floor(host.getBoundingClientRect().width) || 372),
+      );
+
+      gsi.renderButton(host, {
+        type: "standard",
+        theme: "outline",
+        size: "large",
+        text: "continue_with",
+        shape: "rectangular",
+        width,
+        logo_alignment: "left",
+      });
+
+      if (!cancelled) setGoogleButtonStatus("ready");
+    };
+
+    if (window.google?.accounts?.id) {
+      mountGoogleButton();
+    } else {
+      pollTimer = setInterval(() => {
+        if (window.google?.accounts?.id) {
+          if (pollTimer) clearInterval(pollTimer);
+          pollTimer = null;
+          mountGoogleButton();
+        }
+      }, 50);
+      failTimer = setTimeout(() => {
+        if (pollTimer) clearInterval(pollTimer);
+        pollTimer = null;
+        if (!googleInitRef.current && !cancelled) {
+          setGoogleButtonStatus("unavailable");
+        }
+      }, 15000);
+    }
+
+    return () => {
+      cancelled = true;
+      if (pollTimer) clearInterval(pollTimer);
+      if (failTimer) clearTimeout(failTimer);
+      googleInitRef.current = false;
+      host.innerHTML = "";
+    };
+  }, [GOOGLE_CLIENT_ID]);
 
   const onFinish = async (values: any) => {
     setLoading(true);
@@ -147,16 +205,75 @@ export default function LoginPage() {
 
         <Divider>or</Divider>
 
-        <Button
-          block
-          size="large"
-          icon={<GoogleOutlined />}
-          loading={googleLoading}
-          onClick={handleGoogleLogin}
-          style={{ borderRadius: 8, fontWeight: 500 }}
+        {!GOOGLE_CLIENT_ID && (
+          <Alert
+            type="warning"
+            showIcon
+            message="Google Sign-In is not configured (missing NEXT_PUBLIC_GOOGLE_CLIENT_ID)."
+            style={{ marginBottom: 12 }}
+          />
+        )}
+
+        <div
+          style={{
+            minHeight: 52,
+            position: "relative",
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "stretch",
+            justifyContent: "center",
+          }}
         >
-          Continue with Google
-        </Button>
+          {googleButtonStatus === "loading" && GOOGLE_CLIENT_ID && (
+            <div
+              style={{
+                position: "absolute",
+                inset: 0,
+                zIndex: 1,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                background: "rgba(255,255,255,0.85)",
+                borderRadius: 8,
+              }}
+            >
+              <Spin size="small" tip="Loading Google Sign-In…" />
+            </div>
+          )}
+          {googleButtonStatus === "unavailable" && GOOGLE_CLIENT_ID && (
+            <Alert
+              type="info"
+              showIcon
+              message="Could not load Google Sign-In. Check your network, disable strict blocking for accounts.google.com, and try refreshing the page."
+            />
+          )}
+          <div
+            ref={googleBtnHostRef}
+            style={{
+              width: "100%",
+              minHeight: 52,
+              display: "flex",
+              justifyContent: "center",
+              alignItems: "center",
+            }}
+          />
+          {googleLoading && googleButtonStatus === "ready" && (
+            <div
+              style={{
+                position: "absolute",
+                inset: 0,
+                background: "rgba(255,255,255,0.6)",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                borderRadius: 8,
+                zIndex: 2,
+              }}
+            >
+              <Spin />
+            </div>
+          )}
+        </div>
 
         <div style={{ textAlign: "center", marginTop: 24 }}>
           <Text type="secondary">

@@ -17,7 +17,8 @@ import {
   Timeline,
   Upload,
   Popconfirm,
-  InputNumber,
+  List,
+  Divider,
 } from "antd";
 import {
   PlusOutlined,
@@ -28,6 +29,18 @@ import {
 } from "@ant-design/icons";
 import DashboardLayout from "@/components/layouts/DashboardLayout";
 import { deviceApi, serviceRequestApi } from "@/lib/api";
+import {
+  detailFromResponse,
+  documentsFromResponse,
+  listFromResponse,
+  resolveFileUrl,
+} from "@/lib/apiResponse";
+import { startRazorpayCheckout } from "@/lib/payments";
+import type {
+  Activity,
+  ServiceRequest,
+  ServiceRequestDocument,
+} from "@/lib/types";
 import dayjs from "dayjs";
 
 const { Title, Text } = Typography;
@@ -48,6 +61,14 @@ const statusColors: Record<string, string> = {
   rejected: "error",
 };
 
+const DOCUMENT_UPLOAD_STATUSES = [
+  "pending",
+  "visit_charge_pending",
+  "visit_charge_paid",
+  "assigned",
+  "in_progress",
+];
+
 export default function CustomerServiceRequestsPage() {
   const [requests, setRequests] = useState<any[]>([]);
   const [devices, setDevices] = useState<any[]>([]);
@@ -57,6 +78,9 @@ export default function CustomerServiceRequestsPage() {
   const [selected, setSelected] = useState<any>(null);
   const [saving, setSaving] = useState(false);
   const [rejectOpen, setRejectOpen] = useState(false);
+  const [documents, setDocuments] = useState<ServiceRequestDocument[]>([]);
+  const [docsLoading, setDocsLoading] = useState(false);
+  const [payLoading, setPayLoading] = useState(false);
   const [form] = Form.useForm();
   const [rejectForm] = Form.useForm();
 
@@ -67,7 +91,7 @@ export default function CustomerServiceRequestsPage() {
         serviceRequestApi.list(),
         deviceApi.list(),
       ]);
-      setRequests(rRes.data.results || []);
+      setRequests(listFromResponse(rRes));
       setDevices(dRes.data.data || []);
     } catch {
       message.error("Failed to load data");
@@ -80,13 +104,64 @@ export default function CustomerServiceRequestsPage() {
     fetchAll();
   }, []);
 
+  const loadDocuments = async (uuid: string) => {
+    setDocsLoading(true);
+    try {
+      const res = await serviceRequestApi.listDocuments(uuid);
+      const raw = documentsFromResponse(res) as ServiceRequestDocument[];
+      setDocuments(raw);
+    } catch {
+      setDocuments([]);
+    } finally {
+      setDocsLoading(false);
+    }
+  };
+
   const viewDetail = async (uuid: string) => {
     try {
       const res = await serviceRequestApi.retrieve(uuid);
-      setSelected(res.data.data);
+      const detail = detailFromResponse<ServiceRequest>(res);
+      if (!detail) {
+        message.error("Failed to load details");
+        return;
+      }
+      setSelected(detail);
       setDetailOpen(true);
+      await loadDocuments(uuid);
     } catch {
       message.error("Failed to load details");
+    }
+  };
+
+  const handleDeleteDocument = async (docUuid: string) => {
+    if (!selected) return;
+    try {
+      await serviceRequestApi.deleteDocument(selected.uuid, docUuid);
+      message.success("Document removed");
+      await loadDocuments(selected.uuid);
+    } catch {
+      message.error("Could not delete document");
+    }
+  };
+
+  const runPayment = async (
+    paymentType: "visit_charge" | "total_charge",
+  ) => {
+    if (!selected) return;
+    setPayLoading(true);
+    try {
+      await startRazorpayCheckout(
+        selected.uuid,
+        paymentType,
+        async () => {
+          message.success("Payment completed");
+          await viewDetail(selected.uuid);
+          fetchAll();
+        },
+        (err) => message.error(err),
+      );
+    } finally {
+      setPayLoading(false);
     }
   };
 
@@ -340,7 +415,28 @@ export default function CustomerServiceRequestsPage() {
         width={560}
         extra={
           selected && (
-            <Space>
+            <Space wrap>
+              {selected.status === "visit_charge_pending" &&
+                Number(selected.visit_charge) > 0 && (
+                  <Button
+                    type="primary"
+                    loading={payLoading}
+                    onClick={() => runPayment("visit_charge")}
+                  >
+                    Pay visit charge
+                  </Button>
+                )}
+              {(selected.status === "quote_approved" ||
+                selected.status === "quote_payment_pending") &&
+                Number(selected.total_charge) > 0 && (
+                  <Button
+                    type="primary"
+                    loading={payLoading}
+                    onClick={() => runPayment("total_charge")}
+                  >
+                    Pay now
+                  </Button>
+                )}
               {selected.status === "quote_sent" && (
                 <>
                   <Button
@@ -422,35 +518,100 @@ export default function CustomerServiceRequestsPage() {
               )}
             </Descriptions>
 
-            {selected.activities?.length > 0 && (
-              <>
-                <Title level={5}>Activity Log</Title>
-                <Timeline
-                  items={selected.activities.map((a: any) => ({
-                    children: (
-                      <div>
-                        <Text strong>{a.user_name}</Text>
-                        {a.to_status && (
-                          <Tag
-                            style={{ marginLeft: 8 }}
-                            color={statusColors[a.to_status]}
-                          >
-                            {a.to_status.replace(/_/g, " ").toUpperCase()}
-                          </Tag>
-                        )}
-                        <br />
-                        <Text type="secondary" style={{ fontSize: 12 }}>
-                          {a.comment}
-                        </Text>
-                        <br />
-                        <Text type="secondary" style={{ fontSize: 11 }}>
-                          {dayjs(a.created_at).format("DD MMM YYYY, HH:mm")}
-                        </Text>
-                      </div>
-                    ),
-                  }))}
-                />
-              </>
+            <Divider orientation="left">Documents</Divider>
+            {selected &&
+              DOCUMENT_UPLOAD_STATUSES.includes(selected.status) && (
+                <Upload
+                  showUploadList={false}
+                  beforeUpload={async (file) => {
+                    const fd = new FormData();
+                    fd.append("file", file as File);
+                    try {
+                      await serviceRequestApi.uploadDocument(selected.uuid, fd);
+                      message.success("Document uploaded");
+                      await loadDocuments(selected.uuid);
+                    } catch (err: unknown) {
+                      const ax = err as {
+                        response?: { data?: { message?: string } };
+                      };
+                      message.error(
+                        ax.response?.data?.message || "Upload failed",
+                      );
+                    }
+                    return false;
+                  }}
+                >
+                  <Button icon={<UploadOutlined />} style={{ marginBottom: 12 }}>
+                    Upload photo / PDF
+                  </Button>
+                </Upload>
+              )}
+            <List
+              loading={docsLoading}
+              locale={{ emptyText: "No documents uploaded" }}
+              dataSource={documents}
+              style={{ marginBottom: 24 }}
+              renderItem={(doc) => (
+                <List.Item
+                  actions={[
+                    <a
+                      key="view"
+                      href={resolveFileUrl(doc.file)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      View
+                    </a>,
+                    <Popconfirm
+                      key="del"
+                      title="Remove this document?"
+                      onConfirm={() => handleDeleteDocument(doc.uuid)}
+                    >
+                      <Button type="link" danger size="small">
+                        Delete
+                      </Button>
+                    </Popconfirm>,
+                  ]}
+                >
+                  <Text>{doc.file_name}</Text>
+                  {doc.description ? (
+                    <Text type="secondary" style={{ marginLeft: 8 }}>
+                      — {doc.description}
+                    </Text>
+                  ) : null}
+                </List.Item>
+              )}
+            />
+
+            <Title level={5}>Activity Log</Title>
+            {(selected.activities?.length ?? 0) > 0 ? (
+              <Timeline
+                items={selected.activities!.map((a: Activity) => ({
+                  children: (
+                    <div>
+                      <Text strong>{a.user_name}</Text>
+                      {a.to_status && (
+                        <Tag
+                          style={{ marginLeft: 8 }}
+                          color={statusColors[a.to_status || ""]}
+                        >
+                          {(a.to_status || "").replace(/_/g, " ").toUpperCase()}
+                        </Tag>
+                      )}
+                      <br />
+                      <Text type="secondary" style={{ fontSize: 12 }}>
+                        {a.comment}
+                      </Text>
+                      <br />
+                      <Text type="secondary" style={{ fontSize: 11 }}>
+                        {dayjs(a.created_at).format("DD MMM YYYY, HH:mm")}
+                      </Text>
+                    </div>
+                  ),
+                }))}
+              />
+            ) : (
+              <Text type="secondary">No activity entries yet.</Text>
             )}
           </>
         )}

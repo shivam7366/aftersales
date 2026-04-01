@@ -14,6 +14,11 @@ api.interceptors.request.use((config) => {
   if (access) {
     config.headers.Authorization = `Bearer ${access}`;
   }
+  if (config.data instanceof FormData && config.headers) {
+    const h = config.headers as { delete?: (key: string) => void };
+    if (typeof h.delete === "function") h.delete("Content-Type");
+    else delete (config.headers as Record<string, unknown>)["Content-Type"];
+  }
   return config;
 });
 
@@ -92,9 +97,24 @@ export const serviceRequestApi = {
     api.post(`/service-requests/${uuid}/resolve/`, data),
   close: (uuid: string) => api.post(`/service-requests/${uuid}/close/`),
   uploadDocument: (uuid: string, formData: FormData) =>
-    api.post(`/service-requests/${uuid}/documents/`, formData, {
-      headers: { "Content-Type": "multipart/form-data" },
-    }),
+    api.post(`/service-requests/${uuid}/documents/`, formData),
   listDocuments: (uuid: string) =>
     api.get(`/service-requests/${uuid}/documents/`),
+  deleteDocument: (serviceRequestUuid: string, documentUuid: string) =>
+    api.delete(
+      `/service-requests/${serviceRequestUuid}/documents/${documentUuid}/`,
+    ),
+};
+
+export const paymentsApi = {
+  createOrder: (data: {
+    service_request_uuid: string;
+    payment_type: string;
+  }) => api.post("/payments/create-order/", data),
+  verifyPayment: (data: {
+    razorpay_order_id: string;
+    razorpay_payment_id: string;
+    razorpay_signature: string;
+    payment_uuid: string;
+  }) => api.post("/payments/verify-payment/", data),
 };
