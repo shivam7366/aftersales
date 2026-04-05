@@ -13,12 +13,12 @@ import {
   Drawer,
   Descriptions,
   Timeline,
+  Alert,
 } from "antd";
 import { EyeOutlined, UserSwitchOutlined } from "@ant-design/icons";
 import DashboardLayout from "@/components/layouts/DashboardLayout";
-import { serviceRequestApi } from "@/lib/api";
-import api from "@/lib/api";
-import { detailFromResponse } from "@/lib/apiResponse";
+import { authApi, serviceRequestApi } from "@/lib/api";
+import { detailFromResponse, listFromResponse } from "@/lib/apiResponse";
 import dayjs from "dayjs";
 
 const { Title, Text } = Typography;
@@ -37,6 +37,17 @@ const statusColors: Record<string, string> = {
   rejected: "error",
 };
 
+/** Matches backend assignable statuses (pre-assignment workflow). */
+const ASSIGNABLE_STATUSES = [
+  "pending",
+  "visit_charge_pending",
+  "visit_charge_paid",
+];
+
+function canAssignRequest(record: { status: string }) {
+  return ASSIGNABLE_STATUSES.includes(record.status);
+}
+
 export default function AdminServiceRequestsPage() {
   const [requests, setRequests] = useState<any[]>([]);
   const [professionals, setProfessionals] = useState<any[]>([]);
@@ -51,12 +62,19 @@ export default function AdminServiceRequestsPage() {
     setLoading(true);
     try {
       const res = await serviceRequestApi.list();
-      setRequests(res.data.results || []);
+      setRequests(listFromResponse(res));
 
-      // fetch service professionals
-      const profRes = await api.get("/auth/users/?role=service_professional");
-      setProfessionals(profRes.data.data || []);
+      try {
+        const profRes = await authApi.adminListUsers({
+          role: "service_professional",
+        });
+        setProfessionals(profRes.data.data || []);
+      } catch {
+        setProfessionals([]);
+        message.warning("Could not load service professionals list.");
+      }
     } catch {
+      message.error("Failed to load service requests");
     } finally {
       setLoading(false);
     }
@@ -164,7 +182,7 @@ export default function AdminServiceRequestsPage() {
           >
             View
           </Button>
-          {record.status === "pending" && (
+          {canAssignRequest(record) && (
             <Button
               size="small"
               type="primary"
@@ -184,6 +202,15 @@ export default function AdminServiceRequestsPage() {
       <Title level={3} style={{ marginBottom: 24 }}>
         All Service Requests
       </Title>
+
+      {professionals.length === 0 && !loading && (
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 16 }}
+          message="No service professionals found. Create users with the Service Professional role in User management before assigning requests."
+        />
+      )}
 
       <Table
         columns={columns}
@@ -206,12 +233,25 @@ export default function AdminServiceRequestsPage() {
           onFinish={handleAssign}
           style={{ marginTop: 16 }}
         >
+          {professionals.length === 0 && (
+            <Alert
+              type="warning"
+              showIcon
+              style={{ marginBottom: 16 }}
+              message="No service professionals exist yet. Add them under User management, then refresh this page."
+            />
+          )}
           <Form.Item
             name="professional_uuid"
             label="Select Professional"
             rules={[{ required: true }]}
           >
-            <Select placeholder="Choose a service professional">
+            <Select
+              placeholder="Choose a service professional"
+              disabled={professionals.length === 0}
+              showSearch
+              optionFilterProp="children"
+            >
               {professionals.map((p) => (
                 <Option key={p.uuid} value={p.uuid}>
                   {p.first_name} {p.last_name} ({p.email})
@@ -236,6 +276,19 @@ export default function AdminServiceRequestsPage() {
         open={detailOpen}
         onClose={() => setDetailOpen(false)}
         width={560}
+        extra={
+          selected && canAssignRequest(selected) ? (
+            <Button
+              type="primary"
+              icon={<UserSwitchOutlined />}
+              onClick={() => {
+                openAssign(selected);
+              }}
+            >
+              Assign professional
+            </Button>
+          ) : null
+        }
       >
         {selected && (
           <>

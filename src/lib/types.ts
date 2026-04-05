@@ -8,6 +8,17 @@ export interface User {
   email_verified: boolean;
 }
 
+/** Row from GET /auth/users/ (admin). */
+export interface AdminUserRow {
+  uuid: string;
+  email: string;
+  first_name: string;
+  last_name: string;
+  phone_number: string | null;
+  role: string | null;
+  email_verified: boolean;
+}
+
 export interface AuthTokens {
   access: string;
   refresh: string;

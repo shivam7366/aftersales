@@ -64,6 +64,11 @@ export const authApi = {
   forgotPassword: (data: object) => api.post("/auth/forgot-password/", data),
   resetPassword: (data: object) => api.post("/auth/reset-password/", data),
   googleAuth: (token: string) => api.post("/auth/google-auth/", { token }),
+  /** Admin only */
+  adminListUsers: (params?: { role?: string; search?: string }) =>
+    api.get("/auth/users/", { params }),
+  /** Admin only — role: customer | service_professional */
+  adminCreateUser: (data: object) => api.post("/auth/users/create/", data),
 };
 
 // --- Device APIs ---

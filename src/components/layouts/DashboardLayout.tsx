@@ -26,6 +26,7 @@ const customerMenuItems = [
 const adminMenuItems = [
   { key: '/admin', icon: <DashboardOutlined />, label: 'Dashboard' },
   { key: '/admin/service-requests', icon: <ToolOutlined />, label: 'Service Requests' },
+  { key: '/admin/users', icon: <TeamOutlined />, label: 'User management' },
 ]
 
 const professionalMenuItems = [
