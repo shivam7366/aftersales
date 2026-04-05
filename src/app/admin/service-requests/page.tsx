@@ -14,8 +14,14 @@ import {
   Descriptions,
   Timeline,
   Alert,
+  Input,
 } from "antd";
-import { EyeOutlined, UserSwitchOutlined } from "@ant-design/icons";
+import {
+  EyeOutlined,
+  UserSwitchOutlined,
+  StopOutlined,
+  CloseCircleOutlined,
+} from "@ant-design/icons";
 import DashboardLayout from "@/components/layouts/DashboardLayout";
 import { authApi, serviceRequestApi } from "@/lib/api";
 import { detailFromResponse, listFromResponse } from "@/lib/apiResponse";
@@ -32,6 +38,8 @@ const statusColors: Record<string, string> = {
   in_progress: "processing",
   quote_sent: "purple",
   quote_approved: "geekblue",
+  quote_payment_pending: "volcano",
+  quote_payment_paid: "lime",
   resolved: "green",
   closed: "default",
   rejected: "error",
@@ -48,6 +56,14 @@ function canAssignRequest(record: { status: string }) {
   return ASSIGNABLE_STATUSES.includes(record.status);
 }
 
+function canStaffClose(status: string) {
+  return ["resolved", "quote_payment_paid", "in_progress"].includes(status);
+}
+
+function canRejectRequestStatus(status: string) {
+  return !["closed", "rejected"].includes(status);
+}
+
 export default function AdminServiceRequestsPage() {
   const [requests, setRequests] = useState<any[]>([]);
   const [professionals, setProfessionals] = useState<any[]>([]);
@@ -57,6 +73,8 @@ export default function AdminServiceRequestsPage() {
   const [selected, setSelected] = useState<any>(null);
   const [saving, setSaving] = useState(false);
   const [form] = Form.useForm();
+  const [rejectServiceForm] = Form.useForm();
+  const [rejectServiceOpen, setRejectServiceOpen] = useState(false);
 
   const fetchAll = async () => {
     setLoading(true);
@@ -103,6 +121,38 @@ export default function AdminServiceRequestsPage() {
     setSelected(record);
     form.resetFields();
     setAssignOpen(true);
+  };
+
+  const handleRejectService = async (values: { reason?: string }) => {
+    if (!selected) return;
+    setSaving(true);
+    try {
+      await serviceRequestApi.rejectRequest(selected.uuid, values);
+      message.success("Request rejected");
+      setRejectServiceOpen(false);
+      setDetailOpen(false);
+      rejectServiceForm.resetFields();
+      fetchAll();
+    } catch (err: any) {
+      message.error(err.response?.data?.message || "Failed");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleCloseByStaff = async () => {
+    if (!selected) return;
+    setSaving(true);
+    try {
+      await serviceRequestApi.closeByStaff(selected.uuid);
+      message.success("Request closed");
+      setDetailOpen(false);
+      fetchAll();
+    } catch (err: any) {
+      message.error(err.response?.data?.message || "Failed");
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleAssign = async (values: { professional_uuid: string }) => {
@@ -220,6 +270,32 @@ export default function AdminServiceRequestsPage() {
         scroll={{ x: true }}
       />
 
+      <Modal
+        title="Reject service request"
+        open={rejectServiceOpen}
+        onCancel={() => setRejectServiceOpen(false)}
+        footer={null}
+      >
+        <Form
+          form={rejectServiceForm}
+          layout="vertical"
+          onFinish={handleRejectService}
+          style={{ marginTop: 16 }}
+        >
+          <Form.Item name="reason" label="Reason (optional)">
+            <Input.TextArea rows={3} />
+          </Form.Item>
+          <Form.Item style={{ textAlign: "right", marginBottom: 0 }}>
+            <Space>
+              <Button onClick={() => setRejectServiceOpen(false)}>Cancel</Button>
+              <Button type="primary" danger htmlType="submit" loading={saving}>
+                Reject request
+              </Button>
+            </Space>
+          </Form.Item>
+        </Form>
+      </Modal>
+
       {/* Assign Modal */}
       <Modal
         title="Assign Service Professional"
@@ -277,16 +353,38 @@ export default function AdminServiceRequestsPage() {
         onClose={() => setDetailOpen(false)}
         width={560}
         extra={
-          selected && canAssignRequest(selected) ? (
-            <Button
-              type="primary"
-              icon={<UserSwitchOutlined />}
-              onClick={() => {
-                openAssign(selected);
-              }}
-            >
-              Assign professional
-            </Button>
+          selected ? (
+            <Space wrap>
+              {canAssignRequest(selected) && (
+                <Button
+                  type="primary"
+                  icon={<UserSwitchOutlined />}
+                  onClick={() => openAssign(selected)}
+                >
+                  Assign professional
+                </Button>
+              )}
+              {canStaffClose(selected.status) && (
+                <Button
+                  icon={<CloseCircleOutlined />}
+                  onClick={handleCloseByStaff}
+                >
+                  Close request
+                </Button>
+              )}
+              {canRejectRequestStatus(selected.status) && (
+                <Button
+                  danger
+                  icon={<StopOutlined />}
+                  onClick={() => {
+                    rejectServiceForm.resetFields();
+                    setRejectServiceOpen(true);
+                  }}
+                >
+                  Reject request
+                </Button>
+              )}
+            </Space>
           ) : null
         }
       >
@@ -323,8 +421,8 @@ export default function AdminServiceRequestsPage() {
                   ₹{selected.parts_charge}
                 </Descriptions.Item>
               )}
-              {selected.total_charge && (
-                <Descriptions.Item label="Total">
+              {selected.total_charge != null && (
+                <Descriptions.Item label="Total (visit + parts, informational)">
                   ₹{selected.total_charge}
                 </Descriptions.Item>
               )}
