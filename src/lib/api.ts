@@ -101,6 +101,11 @@ export const serviceRequestApi = {
   resolve: (uuid: string, data: object) =>
     api.post(`/service-requests/${uuid}/resolve/`, data),
   close: (uuid: string) => api.post(`/service-requests/${uuid}/close/`),
+  reopen: (uuid: string) => api.post(`/service-requests/${uuid}/reopen/`),
+  closeByStaff: (uuid: string) =>
+    api.post(`/service-requests/${uuid}/close-by-staff/`),
+  rejectRequest: (uuid: string, data?: object) =>
+    api.post(`/service-requests/${uuid}/reject-request/`, data ?? {}),
   uploadDocument: (uuid: string, formData: FormData) =>
     api.post(`/service-requests/${uuid}/documents/`, formData),
   listDocuments: (uuid: string) =>

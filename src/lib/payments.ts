@@ -2,7 +2,7 @@ import { paymentsApi } from "@/lib/api";
 import { loadRazorpayScript, type RazorpayHandlerResponse } from "@/lib/razorpay";
 import type { PaymentRecord } from "@/lib/types";
 
-export type PaymentTypeChoice = "visit_charge" | "parts_charge" | "total_charge";
+export type PaymentTypeChoice = "visit_charge" | "parts_charge";
 
 export async function startRazorpayCheckout(
   serviceRequestUuid: string,

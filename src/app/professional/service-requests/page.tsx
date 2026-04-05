@@ -20,10 +20,12 @@ import {
   PlayCircleOutlined,
   SendOutlined,
   CheckCircleOutlined,
+  StopOutlined,
+  CloseCircleOutlined,
 } from "@ant-design/icons";
 import DashboardLayout from "@/components/layouts/DashboardLayout";
 import { serviceRequestApi } from "@/lib/api";
-import { detailFromResponse } from "@/lib/apiResponse";
+import { detailFromResponse, listFromResponse } from "@/lib/apiResponse";
 import dayjs from "dayjs";
 
 const { Title, Text } = Typography;
@@ -33,10 +35,32 @@ const statusColors: Record<string, string> = {
   in_progress: "processing",
   quote_sent: "purple",
   quote_approved: "geekblue",
+  quote_payment_pending: "volcano",
   quote_payment_paid: "lime",
   resolved: "green",
   closed: "default",
+  rejected: "error",
 };
+
+const PRO_CAN_SEND_QUOTE = [
+  "in_progress",
+  "quote_sent",
+  "quote_approved",
+  "quote_payment_pending",
+  "quote_payment_paid",
+];
+
+function canProSendQuote(status: string) {
+  return PRO_CAN_SEND_QUOTE.includes(status);
+}
+
+function canProCloseStaff(status: string) {
+  return ["resolved", "quote_payment_paid", "in_progress"].includes(status);
+}
+
+function canRejectService(status: string) {
+  return !["closed", "rejected"].includes(status);
+}
 
 export default function ProfessionalServiceRequestsPage() {
   const [requests, setRequests] = useState<any[]>([]);
@@ -48,12 +72,14 @@ export default function ProfessionalServiceRequestsPage() {
   const [saving, setSaving] = useState(false);
   const [quoteForm] = Form.useForm();
   const [resolveForm] = Form.useForm();
+  const [rejectServiceForm] = Form.useForm();
+  const [rejectServiceOpen, setRejectServiceOpen] = useState(false);
 
   const fetchAll = async () => {
     setLoading(true);
     try {
       const res = await serviceRequestApi.list();
-      setRequests(res.data.results || []);
+      setRequests(listFromResponse(res));
     } catch {
       message.error("Failed to load requests");
     } finally {
@@ -99,6 +125,38 @@ export default function ProfessionalServiceRequestsPage() {
       setQuoteOpen(false);
       fetchAll();
       if (detailOpen) viewDetail(selected.uuid);
+    } catch (err: any) {
+      message.error(err.response?.data?.message || "Failed");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleRejectService = async (values: { reason?: string }) => {
+    if (!selected) return;
+    setSaving(true);
+    try {
+      await serviceRequestApi.rejectRequest(selected.uuid, values);
+      message.success("Request rejected");
+      setRejectServiceOpen(false);
+      setDetailOpen(false);
+      rejectServiceForm.resetFields();
+      fetchAll();
+    } catch (err: any) {
+      message.error(err.response?.data?.message || "Failed");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleCloseByStaff = async () => {
+    if (!selected) return;
+    setSaving(true);
+    try {
+      await serviceRequestApi.closeByStaff(selected.uuid);
+      message.success("Request closed");
+      setDetailOpen(false);
+      fetchAll();
     } catch (err: any) {
       message.error(err.response?.data?.message || "Failed");
     } finally {
@@ -182,7 +240,7 @@ export default function ProfessionalServiceRequestsPage() {
               Start Work
             </Button>
           )}
-          {record.status === "in_progress" && (
+          {canProSendQuote(record.status) && (
             <Button
               size="small"
               icon={<SendOutlined />}
@@ -192,7 +250,9 @@ export default function ProfessionalServiceRequestsPage() {
                 setQuoteOpen(true);
               }}
             >
-              Send Quote
+              {record.status === "in_progress"
+                ? "Send Quote"
+                : "Update quote"}
             </Button>
           )}
           {record.status === "quote_payment_paid" && (
@@ -207,6 +267,37 @@ export default function ProfessionalServiceRequestsPage() {
               }}
             >
               Resolve
+            </Button>
+          )}
+          {canProCloseStaff(record.status) && (
+            <Button
+              size="small"
+              icon={<CloseCircleOutlined />}
+              onClick={async () => {
+                try {
+                  await serviceRequestApi.closeByStaff(record.uuid);
+                  message.success("Closed");
+                  fetchAll();
+                } catch (err: any) {
+                  message.error(err.response?.data?.message || "Failed");
+                }
+              }}
+            >
+              Close
+            </Button>
+          )}
+          {canRejectService(record.status) && (
+            <Button
+              size="small"
+              danger
+              icon={<StopOutlined />}
+              onClick={() => {
+                setSelected(record);
+                rejectServiceForm.resetFields();
+                setRejectServiceOpen(true);
+              }}
+            >
+              Reject
             </Button>
           )}
         </Space>
@@ -229,6 +320,32 @@ export default function ProfessionalServiceRequestsPage() {
       />
 
       {/* Send Quote Modal */}
+      <Modal
+        title="Reject service request"
+        open={rejectServiceOpen}
+        onCancel={() => setRejectServiceOpen(false)}
+        footer={null}
+      >
+        <Form
+          form={rejectServiceForm}
+          layout="vertical"
+          onFinish={handleRejectService}
+          style={{ marginTop: 16 }}
+        >
+          <Form.Item name="reason" label="Reason (optional)">
+            <Input.TextArea rows={3} />
+          </Form.Item>
+          <Form.Item style={{ textAlign: "right", marginBottom: 0 }}>
+            <Space>
+              <Button onClick={() => setRejectServiceOpen(false)}>Cancel</Button>
+              <Button type="primary" danger htmlType="submit" loading={saving}>
+                Reject request
+              </Button>
+            </Space>
+          </Form.Item>
+        </Form>
+      </Modal>
+
       <Modal
         title="Send Quote to Customer"
         open={quoteOpen}
@@ -306,6 +423,55 @@ export default function ProfessionalServiceRequestsPage() {
         open={detailOpen}
         onClose={() => setDetailOpen(false)}
         width={560}
+        extra={
+          selected ? (
+            <Space wrap>
+              {canProSendQuote(selected.status) && (
+                <Button
+                  type="primary"
+                  icon={<SendOutlined />}
+                  onClick={() => {
+                    quoteForm.resetFields();
+                    setQuoteOpen(true);
+                  }}
+                >
+                  {selected.status === "in_progress"
+                    ? "Send quote"
+                    : "Update quote"}
+                </Button>
+              )}
+              {selected.status === "quote_payment_paid" && (
+                <Button
+                  type="primary"
+                  icon={<CheckCircleOutlined />}
+                  onClick={() => {
+                    resolveForm.resetFields();
+                    setResolveOpen(true);
+                  }}
+                >
+                  Resolve
+                </Button>
+              )}
+              {canProCloseStaff(selected.status) && (
+                <Button icon={<CloseCircleOutlined />} onClick={handleCloseByStaff}>
+                  Close request
+                </Button>
+              )}
+              {canRejectService(selected.status) && (
+                <Button
+                  danger
+                  icon={<StopOutlined />}
+                  onClick={() => {
+                    rejectServiceForm.resetFields();
+                    setRejectServiceOpen(true);
+                  }}
+                >
+                  Reject request
+                </Button>
+              )}
+            </Space>
+          ) : null
+        }
       >
         {selected && (
           <>
@@ -343,8 +509,8 @@ export default function ProfessionalServiceRequestsPage() {
                   ₹{selected.parts_charge}
                 </Descriptions.Item>
               )}
-              {selected.total_charge && (
-                <Descriptions.Item label="Total">
+              {selected.total_charge != null && (
+                <Descriptions.Item label="Total (visit + parts, informational)">
                   ₹{selected.total_charge}
                 </Descriptions.Item>
               )}

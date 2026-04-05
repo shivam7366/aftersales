@@ -78,11 +78,13 @@ export default function CustomerServiceRequestsPage() {
   const [selected, setSelected] = useState<any>(null);
   const [saving, setSaving] = useState(false);
   const [rejectOpen, setRejectOpen] = useState(false);
+  const [rejectServiceOpen, setRejectServiceOpen] = useState(false);
   const [documents, setDocuments] = useState<ServiceRequestDocument[]>([]);
   const [docsLoading, setDocsLoading] = useState(false);
   const [payLoading, setPayLoading] = useState(false);
   const [form] = Form.useForm();
   const [rejectForm] = Form.useForm();
+  const [rejectServiceForm] = Form.useForm();
 
   const fetchAll = async () => {
     setLoading(true);
@@ -144,9 +146,7 @@ export default function CustomerServiceRequestsPage() {
     }
   };
 
-  const runPayment = async (
-    paymentType: "visit_charge" | "total_charge",
-  ) => {
+  const runPayment = async (paymentType: "visit_charge" | "parts_charge") => {
     if (!selected) return;
     setPayLoading(true);
     try {
@@ -227,6 +227,32 @@ export default function CustomerServiceRequestsPage() {
       await serviceRequestApi.close(selected.uuid);
       message.success("Request closed");
       setDetailOpen(false);
+      fetchAll();
+    } catch (err: any) {
+      message.error(err.response?.data?.message || "Failed");
+    }
+  };
+
+  const handleReopen = async () => {
+    if (!selected) return;
+    try {
+      await serviceRequestApi.reopen(selected.uuid);
+      message.success("Request reopened — now in progress");
+      await viewDetail(selected.uuid);
+      fetchAll();
+    } catch (err: any) {
+      message.error(err.response?.data?.message || "Failed");
+    }
+  };
+
+  const handleRejectService = async (values: { reason?: string }) => {
+    if (!selected) return;
+    try {
+      await serviceRequestApi.rejectRequest(selected.uuid, values);
+      message.success("Request rejected");
+      setRejectServiceOpen(false);
+      setDetailOpen(false);
+      rejectServiceForm.resetFields();
       fetchAll();
     } catch (err: any) {
       message.error(err.response?.data?.message || "Failed");
@@ -426,15 +452,31 @@ export default function CustomerServiceRequestsPage() {
                     Pay visit charge
                   </Button>
                 )}
-              {(selected.status === "quote_approved" ||
-                selected.status === "quote_payment_pending") &&
-                Number(selected.total_charge) > 0 && (
+              {selected.status === "quote_approved" &&
+                Number(selected.parts_charge) > 0 && (
                   <Button
                     type="primary"
                     loading={payLoading}
-                    onClick={() => runPayment("total_charge")}
+                    onClick={() => runPayment("parts_charge")}
                   >
-                    Pay now
+                    Pay parts charge
+                  </Button>
+                )}
+              {selected.status === "closed" && (
+                <Button type="primary" onClick={handleReopen}>
+                  Reopen request
+                </Button>
+              )}
+              {selected.status !== "closed" &&
+                selected.status !== "rejected" && (
+                  <Button
+                    danger
+                    onClick={() => {
+                      rejectServiceForm.resetFields();
+                      setRejectServiceOpen(true);
+                    }}
+                  >
+                    Reject request
                   </Button>
                 )}
               {selected.status === "quote_sent" && (
@@ -506,8 +548,8 @@ export default function CustomerServiceRequestsPage() {
                   ₹{selected.parts_charge}
                 </Descriptions.Item>
               )}
-              {selected.total_charge && (
-                <Descriptions.Item label="Total Charge">
+              {selected.total_charge != null && (
+                <Descriptions.Item label="Total (visit + parts, informational)">
                   ₹{selected.total_charge}
                 </Descriptions.Item>
               )}
@@ -616,6 +658,32 @@ export default function CustomerServiceRequestsPage() {
           </>
         )}
       </Drawer>
+
+      <Modal
+        title="Reject entire service request"
+        open={rejectServiceOpen}
+        onCancel={() => setRejectServiceOpen(false)}
+        footer={null}
+      >
+        <Form
+          form={rejectServiceForm}
+          layout="vertical"
+          onFinish={handleRejectService}
+          style={{ marginTop: 16 }}
+        >
+          <Form.Item name="reason" label="Reason (optional)">
+            <Input.TextArea rows={3} />
+          </Form.Item>
+          <Form.Item style={{ textAlign: "right", marginBottom: 0 }}>
+            <Space>
+              <Button onClick={() => setRejectServiceOpen(false)}>Cancel</Button>
+              <Button type="primary" danger htmlType="submit">
+                Reject request
+              </Button>
+            </Space>
+          </Form.Item>
+        </Form>
+      </Modal>
 
       {/* Reject Quote Modal */}
       <Modal
